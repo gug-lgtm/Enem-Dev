@@ -62,7 +62,7 @@ const SUPABASE_ANON_KEY = 'sb_publishable_r6ygBzRgocJYHYU4roF7AA_lKD6aL9F';
 // script inteiro antes mesmo de iniciar a página — a tela ficaria
 // presa em "Carregando..." sem nenhuma mensagem. Por isso a criação
 // do cliente é protegida: a falha vira um erro visível na página.
-let supabase = null;
+let sbClient = null;
 let supabaseErro = null;
 try {
   if (!window.supabase || typeof window.supabase.createClient !== 'function') {
@@ -75,7 +75,7 @@ try {
     const timer = setTimeout(() => controller.abort(), 15000);
     return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
   };
-  supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     global: { fetch: fetchComTimeout }
   });
 } catch (erro) {
@@ -178,7 +178,7 @@ function statusGabarito(q) {
 //   /exams/{ano}/questions?limit=&offset=[&banca=][&area=][&idioma=][&materias=]
 //   /exams/{ano}/questions/{numero}[?banca=]
 async function buscarNaApi(rota) {
-  if (supabaseErro || !supabase) {
+  if (supabaseErro || !sbClient) {
     throw supabaseErro || new Error('Supabase não inicializado.');
   }
   const [caminho, queryString] = rota.split('?');
@@ -190,7 +190,7 @@ async function buscarNaApi(rota) {
     let inicio = 0;
     const pagina = 1000;
     for (;;) {
-      const { data, error } = await supabase
+      const { data, error } = await sbClient
         .from('exam_papers')
         .select('*')
         .order('ano', { ascending: false })
@@ -215,7 +215,7 @@ async function buscarNaApi(rota) {
   const detalhe = caminho.match(/^\/exams\/(\d{4})$/);
   if (detalhe) {
     const ano = parseInt(detalhe[1], 10);
-    let q = supabase.from('exam_papers').select('*').eq('ano', ano);
+    let q = sbClient.from('exam_papers').select('*').eq('ano', ano);
     if (params.get('banca')) q = q.eq('banca', params.get('banca'));
     q = q.order('banca', { ascending: true }).limit(1);
     const { data, error } = await q.maybeSingle();
@@ -223,7 +223,7 @@ async function buscarNaApi(rota) {
     if (!data) throw new Error(`Nenhuma prova encontrada para ${ano}.`);
     // Sem banca na rota, prefere o ENEM quando ele existe no ano.
     if (!params.get('banca')) {
-      const { data: enem } = await supabase
+      const { data: enem } = await sbClient
         .from('exam_papers')
         .select('*')
         .eq('ano', ano)
@@ -249,7 +249,7 @@ async function buscarNaApi(rota) {
     const limit = parseInt(params.get('limit') || '50', 10);
     const offset = parseInt(params.get('offset') || '0', 10);
 
-    let q = supabase.from('questions').select('*').eq('ano', ano);
+    let q = sbClient.from('questions').select('*').eq('ano', ano);
     if (params.get('banca')) q = q.eq('banca', params.get('banca'));
     if (params.get('formato')) q = q.eq('formato', params.get('formato'));
     if (params.get('nivel')) q = q.eq('nivel', params.get('nivel'));
@@ -284,7 +284,7 @@ async function buscarNaApi(rota) {
   if (uma) {
     const ano = parseInt(uma[1], 10);
     const numero = parseInt(uma[2], 10);
-    let q = supabase.from('questions').select('*').eq('ano', ano).eq('numero', numero);
+    let q = sbClient.from('questions').select('*').eq('ano', ano).eq('numero', numero);
     if (params.get('banca')) q = q.eq('banca', params.get('banca'));
     const { data, error } = await q.limit(1);
     if (error) throw error;
