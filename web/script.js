@@ -254,7 +254,7 @@ async function buscarNaApi(rota) {
     if (params.get('formato')) q = q.eq('formato', params.get('formato'));
     if (params.get('nivel')) q = q.eq('nivel', params.get('nivel'));
     if (params.get('materias')) q = q.contains('materias', [params.get('materias')]);
-    if (params.get('idioma')) q = q.contains('materias', [params.get('idioma')]);
+    if (params.get('idioma') && params.get('idioma') !== 'todas') q = q.contains('materias', [params.get('idioma')]);
     if (params.get('area') && params.get('area') !== 'todas') {
       const area = params.get('area');
       const materias = MATERIAS_DA_AREA[area] || [];
