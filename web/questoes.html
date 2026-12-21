@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Questões | ENEM Dev</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="script.js" defer></script>
+</head>
+
+<body data-page="questoes">
+  <header class="site-header">
+    <div class="container header-content">
+      <a class="logo" href="home.html">ENEM<span>Dev</span></a>
+
+      <nav aria-label="Navegação principal">
+        <a href="home.html">Início</a>
+        <a href="enem.html">Provas</a>
+        <a class="active" href="questoes.html">Questões</a>
+        <a href="redacao.html">Redação</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container page-content">
+    <section class="page-heading">
+      <p class="tag">PRATIQUE COM QUESTÕES REAIS</p>
+      <h1>Pratique questões do ENEM</h1>
+      <p>Escolha um ano e uma área. Abra uma questão para responder em tela cheia.</p>
+    </section>
+
+    <section class="filters" aria-label="Filtros das questões">
+      <label>
+        Ano da prova
+        <select id="ano">
+          <option value="">Carregando...</option>
+        </select>
+      </label>
+
+      <label>
+        Área do conhecimento
+        <select id="area">
+          <option value="todas">Todas as áreas</option>
+          <option value="linguagens">Linguagens</option>
+          <option value="ciencias-humanas">Ciências Humanas</option>
+          <option value="ciencias-natureza">Ciências da Natureza</option>
+          <option value="matematica">Matemática</option>
+        </select>
+      </label>
+
+      <label>
+        Língua estrangeira
+        <select id="idioma">
+          <option value="espanhol">Espanhol</option>
+          <option value="ingles">Inglês</option>
+        </select>
+      </label>
+    </section>
+
+    <p class="note">O idioma muda apenas as questões de língua estrangeira.</p>
+    <p id="questoes-status" class="status" role="status">Carregando questões...</p>
+    <div id="lista-questoes" class="question-list"></div>
+
+    <div id="paginacao" class="pagination" hidden>
+      <button id="anterior" type="button">← Anterior</button>
+      <span id="pagina-atual"></span>
+      <button id="proxima" type="button">Próxima →</button>
+    </div>
+
+    <dialog id="questao-aberta" class="question-detail" aria-labelledby="titulo-questao">
+      <div class="question-topbar">
+        <div class="question-topbar-inner">
+          <span id="posicao-questao"></span>
+
+          <div class="question-topbar-actions">
+            <button id="questao-anterior" class="secondary-button" type="button" hidden>← Anterior</button>
+            <button id="proxima-questao" class="button" type="button" hidden>Próxima →</button>
+            <button id="fechar-questao" class="close-button" type="button" aria-label="Fechar questão">×</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="question-content">
+        <h2 id="titulo-questao"></h2>
+        <div id="enunciado"></div>
+        <div id="alternativas"></div>
+        <p id="resposta" class="answer-message" role="status" hidden></p>
+        <p id="fim-questoes" class="question-end" hidden>Você chegou ao fim das questões desta seleção.</p>
+      </div>
+    </dialog>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      ENEM Dev · preparação para o ENEM.
+    </div>
+  </footer>
+</body>
+
+</html>
