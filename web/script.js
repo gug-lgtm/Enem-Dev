@@ -47,15 +47,40 @@
 // - Banca: vem do parâmetro ?banca= da URL (a página de provas já
 //   passa). Sem ele, o padrão é 'enem_inep', como o site sempre foi.
 //
-// IMAGENS (FASE 2)
-// - image_url só existe depois da Fase 2 (3,7 GB no Storage). Até lá,
-//   as questões abrem só com o texto. Quando a confiança do texto
-//   for menor que 80 e ainda não houver imagem, o site avisa.
+// IMAGENS (FASE 2 — FEITA EM 2026-12-21, SUBSET)
+// - 6.294 imagens no Storage (todas do ENEM + as de texto pouco
+//   confiável). Questões sem imagem abrem só com o texto. Quando a
+//   confiança do texto for menor que 80 e ainda não houver imagem,
+//   o site avisa.
 // ============================================================
 
 const SUPABASE_URL = 'https://whxdneycuggcghindvpb.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_r6ygBzRgocJYHYU4roF7AA_lKD6aL9F';
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// O SDK vem de cdn.jsdelivr.net (tag <script> no HTML). Se ele não
+// carregar, window.supabase não existe e o createClient quebraria o
+// script inteiro antes mesmo de iniciar a página — a tela ficaria
+// presa em "Carregando..." sem nenhuma mensagem. Por isso a criação
+// do cliente é protegida: a falha vira um erro visível na página.
+let supabase = null;
+let supabaseErro = null;
+try {
+  if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+    throw new Error('O SDK do Supabase não carregou. Verifique a conexão e recarregue a página.');
+  }
+  // Sem timeout, uma requisição travada deixaria a página em
+  // "Carregando..." para sempre. 15 s por requisição, depois erro visível.
+  const fetchComTimeout = (url, options = {}) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+  };
+  supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    global: { fetch: fetchComTimeout }
+  });
+} catch (erro) {
+  supabaseErro = erro;
+}
 const BUCKET = 'question-images';
 
 const NOMES_AREAS = {
@@ -153,6 +178,9 @@ function statusGabarito(q) {
 //   /exams/{ano}/questions?limit=&offset=[&banca=][&area=][&idioma=][&materias=]
 //   /exams/{ano}/questions/{numero}[?banca=]
 async function buscarNaApi(rota) {
+  if (supabaseErro || !supabase) {
+    throw supabaseErro || new Error('Supabase não inicializado.');
+  }
   const [caminho, queryString] = rota.split('?');
   const params = new URLSearchParams(queryString || '');
 
