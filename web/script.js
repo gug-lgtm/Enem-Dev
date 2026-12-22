@@ -268,6 +268,10 @@ async function buscarNaApi(rota) {
       }
     }
     if (params.get('incluir_duplicatas') !== 'true') q = q.is('duplicata_de', null);
+    // Itens da página de instruções do ENEM 2001-2005 (nº 1-13, ex.:
+    // "01. Você deve receber do fiscal..."), marcados com a flag
+    // 'instrucao' no banco: não são questões e não aparecem na lista.
+    q = q.not('flags', 'cs', '{instrucao}');
 
     q = q.order('numero', { ascending: true }).range(offset, offset + limit - 1);
     const { data, error } = await q;
