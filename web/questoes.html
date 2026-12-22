@@ -27,11 +27,18 @@
   <main class="container page-content">
     <section class="page-heading">
       <p class="tag">PRATIQUE COM QUESTÕES REAIS</p>
-      <h1>Pratique questões do ENEM</h1>
-      <p>Escolha um ano e uma área. Abra uma questão para responder em tela cheia.</p>
+      <h1>Pratique com questões reais</h1>
+      <p>Escolha a banca, o ano e a área. Abra uma questão para responder em tela cheia.</p>
     </section>
 
     <section class="filters" aria-label="Filtros das questões">
+      <label>
+        Banca
+        <select id="banca">
+          <option value="">Carregando...</option>
+        </select>
+      </label>
+
       <label>
         Ano da prova
         <select id="ano">
@@ -56,6 +63,22 @@
           <option value="">Todas</option>
           <option value="espanhol">Espanhol</option>
           <option value="ingles">Inglês</option>
+        </select>
+      </label>
+
+      <label>
+        Nível
+        <select id="nivel">
+          <option value="">Todos os níveis</option>
+          <option value="enem">ENEM</option>
+          <option value="vestibular">Vestibular</option>
+          <option value="encceja">ENCCEJA</option>
+          <option value="olimpiada">Olimpíada</option>
+          <option value="militar_superior">Militar (superior)</option>
+          <option value="militar_medio">Militar (médio)</option>
+          <option value="ime_ita">IME / ITA</option>
+          <option value="universitario">Universitário</option>
+          <option value="ingresso_tecnico">Ingresso técnico</option>
         </select>
       </label>
     </section>

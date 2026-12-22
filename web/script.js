@@ -456,9 +456,11 @@ async function iniciarPaginaProvas() {
 
 // Página de questões: GET /exams/{year}/questions.
 async function iniciarPaginaQuestoes() {
+  const bancaSelect = document.querySelector('#banca');
   const anoSelect = document.querySelector('#ano');
   const areaSelect = document.querySelector('#area');
   const idiomaSelect = document.querySelector('#idioma');
+  const nivelSelect = document.querySelector('#nivel');
   const status = document.querySelector('#questoes-status');
   const lista = document.querySelector('#lista-questoes');
   const paginacao = document.querySelector('#paginacao');
@@ -466,8 +468,9 @@ async function iniciarPaginaQuestoes() {
   const parametros = new URLSearchParams(window.location.search);
 
   // Banca vem da página de provas (?banca=); sem ela, o padrão é o ENEM,
-  // como o site sempre foi.
-  const banca = parametros.get('banca') || 'enem_inep';
+  // como o site sempre foi. O filtro da página pode mudar a banca depois.
+  let banca = parametros.get('banca') || 'enem_inep';
+  let provasDaLista = [];
 
   let todasQuestoes = [];
   let pagina = 0;
@@ -486,17 +489,45 @@ async function iniciarPaginaQuestoes() {
     idiomaSelect.value = parametros.get('language');
   }
 
-  try {
-    const provas = await buscarNaApi('/exams');
-    const anos = [...new Set(provas.map((prova) => prova.year))].sort((a, b) => b - a);
-
+  // Anos com prova da banca selecionada (ou de todas, sem banca).
+  // Mantém o ano escolhido quando ele existe para a nova banca.
+  function atualizarAnos() {
+    const anos = [...new Set(
+      provasDaLista
+        .filter((prova) => !banca || prova.banca === banca)
+        .map((prova) => prova.year)
+    )].sort((a, b) => b - a);
+    const anoAtual = anoSelect.value;
     anoSelect.innerHTML = anos.map((ano) => `
       <option value="${textoSeguro(ano)}">${textoSeguro(ano)}</option>
     `).join('');
+    if (anos.some((ano) => String(ano) === anoAtual)) {
+      anoSelect.value = anoAtual;
+    }
+  }
+
+  try {
+    const provas = await buscarNaApi('/exams');
+    provasDaLista = provas;
+
+    // Bancas distintas da lista de provas, com "Todas as bancas".
+    const bancas = new Map();
+    provas.forEach((prova) => {
+      if (!bancas.has(prova.banca)) bancas.set(prova.banca, prova.bancaNome || prova.banca);
+    });
+    bancaSelect.innerHTML =
+      `<option value="">Todas as bancas</option>` +
+      [...bancas.entries()]
+        .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'))
+        .map(([codigo, nome]) => `<option value="${textoSeguro(codigo)}">${textoSeguro(nome)}</option>`)
+        .join('');
+    bancaSelect.value = banca;
+
+    atualizarAnos();
 
     const anoPedido = parametros.get('year');
 
-    if (anos.some((ano) => String(ano) === anoPedido)) {
+    if ([...anoSelect.options].some((opcao) => opcao.value === anoPedido)) {
       anoSelect.value = anoPedido;
     }
 
@@ -510,12 +541,15 @@ async function iniciarPaginaQuestoes() {
     const ano = anoSelect.value;
     const idioma = idiomaSelect.value;
     const area = areaSelect.value;
+    const nivel = nivelSelect.value;
 
     pagina = 0;
     todasQuestoes = [];
     carregando = true;
+    bancaSelect.disabled = true;
     anoSelect.disabled = true;
     idiomaSelect.disabled = true;
+    nivelSelect.disabled = true;
     lista.innerHTML = '';
     paginacao.hidden = true;
     status.hidden = false;
@@ -530,7 +564,7 @@ async function iniciarPaginaQuestoes() {
       // A lista vem em páginas. Carregamos todas para paginar no navegador.
       // Sem o limite de 1 req/s do enem.dev, não há espera entre páginas.
       while (continuar) {
-        const rota = `/exams/${ano}/questions?limit=50&offset=${offset}&banca=${banca}&area=${area}&idioma=${idioma}`;
+        const rota = `/exams/${ano}/questions?limit=50&offset=${offset}&banca=${banca}&area=${area}&idioma=${idioma}&nivel=${nivel}`;
         const dados = await buscarNaApi(rota);
 
         if (meuCarregamento !== carregamentoAtual) {
@@ -547,15 +581,19 @@ async function iniciarPaginaQuestoes() {
       }
 
       carregando = false;
+      bancaSelect.disabled = false;
       anoSelect.disabled = false;
       idiomaSelect.disabled = false;
+      nivelSelect.disabled = false;
       status.hidden = true;
       mostrarLista();
     } catch (erro) {
       if (meuCarregamento === carregamentoAtual) {
         carregando = false;
+        bancaSelect.disabled = false;
         anoSelect.disabled = false;
         idiomaSelect.disabled = false;
+        nivelSelect.disabled = false;
         mostrarErro(status, erro);
       }
     }
@@ -731,6 +769,16 @@ async function iniciarPaginaQuestoes() {
 
   anoSelect.addEventListener('change', carregarQuestoes);
   idiomaSelect.addEventListener('change', carregarQuestoes);
+
+  bancaSelect.addEventListener('change', () => {
+    banca = bancaSelect.value;
+    atualizarAnos();
+    if (!carregando) {
+      carregarQuestoes();
+    }
+  });
+
+  nivelSelect.addEventListener('change', carregarQuestoes);
 
   areaSelect.addEventListener('change', () => {
     pagina = 0;
