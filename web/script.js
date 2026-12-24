@@ -83,6 +83,76 @@ try {
 }
 const BUCKET = 'question-images';
 
+// ============================================================
+// REVISÃO ESPAÇADA
+// ------------------------------------------------------------
+// Escada de intervalos: quando o usuário acerta uma questão, ela
+// volta depois do intervalo da etapa atual (24h na primeira vez,
+// depois 3 dias, 6 dias, 14 dias, 30 dias e 60 dias); quando erra,
+// volta para 24h. Para mudar o esquema, basta trocar os valores
+// abaixo — nada mais no código depende dos números.
+// O progresso fica só no navegador do usuário (localStorage, chave
+// 'enemdev-revisao-v1'), sem login e sem mudar nada no Supabase.
+// `etapa` é o índice do intervalo da PRÓXIMA revisão (0 a 5):
+// uma questão nova tem etapa 0 ("Revisão 1 de 6") e volta em 24h.
+// ============================================================
+const REVISAO_INTERVALOS = [
+  24 * 60 * 60 * 1000,      // 24h
+  3 * 24 * 60 * 60 * 1000,  // 3 dias
+  6 * 24 * 60 * 60 * 1000,  // 6 dias
+  14 * 24 * 60 * 60 * 1000, // 14 dias
+  30 * 24 * 60 * 60 * 1000, // 30 dias
+  60 * 24 * 60 * 60 * 1000  // 60 dias
+];
+const REVISAO_STORAGE_KEY = 'enemdev-revisao-v1';
+
+function carregarProgressoRevisao() {
+  try {
+    const bruto = localStorage.getItem(REVISAO_STORAGE_KEY);
+    if (!bruto) return {};
+    const dados = JSON.parse(bruto);
+    return dados && typeof dados === 'object' ? dados : {};
+  } catch {
+    return {};
+  }
+}
+
+function salvarProgressoRevisao(progresso) {
+  try {
+    localStorage.setItem(REVISAO_STORAGE_KEY, JSON.stringify(progresso));
+  } catch {
+    // Armazenamento indisponível: a revisão fica só nesta sessão.
+  }
+}
+
+// Registra o resultado de uma questão respondida na escada de revisão.
+// Só deve ser chamada quando a resposta foi conferida (gabarito oficial).
+function registrarRespostaRevisao(questao, acertou) {
+  const progresso = carregarProgressoRevisao();
+  const anterior = progresso[questao.id] || {};
+  const etapaAtual = typeof anterior.etapa === 'number' ? anterior.etapa : 0;
+  // Acertou: a questão volta depois do intervalo da etapa atual e avança
+  // uma etapa (teto na última, e continua voltando a cada 60 dias).
+  // Errou: volta para a etapa 0, ou seja, volta em 24h.
+  const etapa = acertou
+    ? Math.min(etapaAtual + 1, REVISAO_INTERVALOS.length - 1)
+    : 0;
+  const agora = Date.now();
+  const intervalo = acertou ? REVISAO_INTERVALOS[etapaAtual] : REVISAO_INTERVALOS[0];
+  progresso[questao.id] = {
+    etapa,
+    proximaRevisao: new Date(agora + intervalo).toISOString(),
+    acertos: (anterior.acertos || 0) + (acertou ? 1 : 0),
+    erros: (anterior.erros || 0) + (acertou ? 0 : 1),
+    ultimaResposta: new Date(agora).toISOString(),
+    ano: questao.ano,
+    banca: questao.banca,
+    bancaNome: questao.bancaNome || questao.banca,
+    numero: questao.numero
+  };
+  salvarProgressoRevisao(progresso);
+}
+
 const NOMES_AREAS = {
   linguagens: 'Linguagens',
   'ciencias-humanas': 'Ciências Humanas',
@@ -366,6 +436,90 @@ function mostrarErro(elemento, erro) {
   elemento.hidden = false;
   elemento.classList.add('error');
   elemento.textContent = `Não foi possível carregar os dados. ${erro.message}`;
+}
+
+// Preenche o dialog de questão (título, enunciado, imagem e alternativas)
+// e configura a conferência da resposta. Função compartilhada pela página
+// de Questões e pela página de Revisão — o dialog tem a mesma marcação
+// nas duas. Toda resposta conferida (gabarito oficial) é registrada no
+// progresso da revisão espaçada (localStorage); sem gabarito oficial não
+// há como conferir e nada é registrado.
+function preencherDialogQuestao(questao) {
+  document.querySelector('#titulo-questao').textContent =
+    `Questão ${questao.numero} — ${questao.bancaNome || questao.banca} ${questao.ano}`;
+
+  // O texto integral já traz as alternativas embutidas; a imagem é a
+  // referência, e só existe depois da Fase 2.
+  const imagem = questao.image_url ? imagemSegura(questao.image_url) : '';
+  const avisoConfianca = (!questao.textoConfiavel && !questao.image_url)
+    ? `<p class="note">Texto extraído com confiança de ${questao.confiancaTexto}% — a imagem original desta questão ainda não foi importada.</p>`
+    : '';
+
+  document.querySelector('#enunciado').innerHTML = `
+    <div>${formatarTexto(questao.texto)}</div>
+    ${imagem}
+    ${avisoConfianca}
+  `;
+
+  const alternativas = document.querySelector('#alternativas');
+  const resposta = document.querySelector('#resposta');
+  resposta.hidden = true;
+
+  if (questao.formato === 'multipla_escolha' && questao.alternativas.length) {
+    alternativas.innerHTML = questao.alternativas.map((letra) => `
+      <button class="alternative" type="button" data-letra="${textoSeguro(letra)}">
+        <strong>${textoSeguro(letra)}</strong>
+      </button>
+    `).join('');
+
+    alternativas.onclick = (evento) => {
+      const escolhida = evento.target.closest('[data-letra]');
+
+      if (!escolhida) {
+        return;
+      }
+
+      if (!podeConferirResposta(questao)) {
+        resposta.textContent = statusGabarito(questao);
+        resposta.hidden = false;
+        alternativas.querySelectorAll('.alternative').forEach((botao) => {
+          botao.disabled = true;
+        });
+        alternativas.onclick = null;
+        return;
+      }
+
+      const correta = questao.gabarito;
+
+      alternativas.querySelectorAll('.alternative').forEach((botao) => {
+        botao.disabled = true;
+
+        if (botao.dataset.letra === correta) {
+          botao.classList.add('correct');
+        }
+      });
+
+      const acertou = escolhida.dataset.letra === correta;
+
+      if (!acertou) {
+        escolhida.classList.add('wrong');
+      }
+
+      resposta.textContent = acertou
+        ? 'Você acertou!'
+        : `A resposta correta é ${correta}.`;
+      resposta.hidden = false;
+      alternativas.onclick = null;
+
+      // Revisão espaçada: a resposta move a questão na escada.
+      registrarRespostaRevisao(questao, acertou);
+    };
+  } else {
+    alternativas.innerHTML = '';
+    alternativas.onclick = null;
+    resposta.textContent = statusGabarito(questao);
+    resposta.hidden = false;
+  }
 }
 
 
@@ -674,76 +828,10 @@ async function iniciarPaginaQuestoes() {
     }
 
     painel.scrollTop = 0;
-    document.querySelector('#titulo-questao').textContent =
-      `Questão ${questao.numero} — ${questao.bancaNome || questao.banca} ${questao.ano}`;
-
-    // O texto integral já traz as alternativas embutidas; a imagem é a
-    // referência, e só existe depois da Fase 2.
-    const imagem = questao.image_url ? imagemSegura(questao.image_url) : '';
-    const avisoConfianca = (!questao.textoConfiavel && !questao.image_url)
-      ? `<p class="note">Texto extraído com confiança de ${questao.confiancaTexto}% — a imagem original desta questão ainda não foi importada.</p>`
-      : '';
-
-    document.querySelector('#enunciado').innerHTML = `
-      <div>${formatarTexto(questao.texto)}</div>
-      ${imagem}
-      ${avisoConfianca}
-    `;
-
-    const alternativas = document.querySelector('#alternativas');
-    const resposta = document.querySelector('#resposta');
-    resposta.hidden = true;
-
-    if (questao.formato === 'multipla_escolha' && questao.alternativas.length) {
-      alternativas.innerHTML = questao.alternativas.map((letra) => `
-        <button class="alternative" type="button" data-letra="${textoSeguro(letra)}">
-          <strong>${textoSeguro(letra)}</strong>
-        </button>
-      `).join('');
-
-      alternativas.onclick = (evento) => {
-        const escolhida = evento.target.closest('[data-letra]');
-
-        if (!escolhida) {
-          return;
-        }
-
-        if (!podeConferirResposta(questao)) {
-          resposta.textContent = statusGabarito(questao);
-          resposta.hidden = false;
-          alternativas.querySelectorAll('.alternative').forEach((botao) => {
-            botao.disabled = true;
-          });
-          alternativas.onclick = null;
-          return;
-        }
-
-        const correta = questao.gabarito;
-
-        alternativas.querySelectorAll('.alternative').forEach((botao) => {
-          botao.disabled = true;
-
-          if (botao.dataset.letra === correta) {
-            botao.classList.add('correct');
-          }
-        });
-
-        if (escolhida.dataset.letra !== correta) {
-          escolhida.classList.add('wrong');
-        }
-
-        resposta.textContent = escolhida.dataset.letra === correta
-          ? 'Você acertou!'
-          : `A resposta correta é ${correta}.`;
-        resposta.hidden = false;
-        alternativas.onclick = null;
-      };
-    } else {
-      alternativas.innerHTML = '';
-      alternativas.onclick = null;
-      resposta.textContent = statusGabarito(questao);
-      resposta.hidden = false;
-    }
+    // Título, enunciado, imagem e conferência da resposta: função
+    // compartilhada com a página de Revisão (mesmo dialog, mesma lógica;
+    // responder aqui também registra o resultado na revisão espaçada).
+    preencherDialogQuestao(questao);
   }
 
   function finalizarQuestao() {
@@ -834,10 +922,255 @@ async function iniciarPaginaQuestoes() {
 
 
 
+// Página de Revisão: revisão espaçada das questões já respondidas.
+// O progresso vive no localStorage; aqui buscamos do Supabase só as
+// questões que estão no progresso (por source_id, em lotes de 100).
+async function iniciarPaginaRevisao() {
+  const status = document.querySelector('#revisao-status');
+  const resumo = document.querySelector('#revisao-resumo');
+  const vazio = document.querySelector('#revisao-vazio');
+  const secaoVencidas = document.querySelector('#secao-vencidas');
+  const secaoProximas = document.querySelector('#secao-proximas');
+  const listaVencidas = document.querySelector('#lista-vencidas');
+  const listaProximas = document.querySelector('#lista-proximas');
+  const painel = document.querySelector('#questao-aberta');
+
+  let vencidas = [];
+  let proximas = [];
+  let indiceAberto = null;
+  let origemFoco = null;
+
+  async function buscarQuestoesRevisao(ids) {
+    const questoes = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const lote = ids.slice(i, i + 100);
+      const { data, error } = await sbClient
+        .from('questions')
+        .select('*')
+        .in('source_id', lote)
+        .not('flags', 'cs', '{instrucao}');
+      if (error) throw error;
+      questoes.push(...(data || []));
+    }
+    return questoes.map(adaptarQuestao);
+  }
+
+  function ordenarPorProxima(a, b) {
+    return new Date(a.revisao.proximaRevisao) - new Date(b.revisao.proximaRevisao);
+  }
+
+  // Reclassifica vencidas/próximas a partir do progresso atual.
+  // Responder uma questão no dialog move ela na escada, então a lista
+  // é refeita quando o dialog fecha.
+  function renderizar() {
+    const progresso = carregarProgressoRevisao();
+    const agora = Date.now();
+    const todas = [...vencidas, ...proximas];
+    vencidas = [];
+    proximas = [];
+    todas.forEach((questao) => {
+      const p = progresso[questao.id];
+      if (!p) return;
+      questao.revisao = p;
+      if (new Date(p.proximaRevisao).getTime() <= agora) vencidas.push(questao);
+      else proximas.push(questao);
+    });
+    vencidas.sort(ordenarPorProxima);
+    proximas.sort(ordenarPorProxima);
+
+    const temAlguma = vencidas.length + proximas.length > 0;
+    vazio.hidden = temAlguma;
+    resumo.hidden = !temAlguma;
+    secaoVencidas.hidden = !temAlguma;
+    secaoProximas.hidden = !temAlguma;
+    resumo.textContent = `Para revisar hoje: ${vencidas.length} · Próximas: ${proximas.length}`;
+
+    listaVencidas.innerHTML = vencidas.length ? vencidas.map((questao) => `
+      <button class="question-card" type="button" data-id="${textoSeguro(questao.id)}">
+        <strong>${textoSeguro(`Questão ${questao.numero} — ${questao.bancaNome || questao.banca} ${questao.ano}`)}</strong>
+        <span>${textoSeguro(textoVencimento(questao.revisao))} · Revisão ${questao.revisao.etapa + 1} de ${REVISAO_INTERVALOS.length}</span>
+      </button>
+    `).join('') : `<p class="note">Nenhuma revisão pendente — responda questões na aba Questões e elas voltam aqui no esquema de 24h, 3 dias, 6 dias, 14 dias, 30 dias e 60 dias.</p>`;
+
+    listaProximas.innerHTML = proximas.length ? proximas.map((questao) => `
+      <button class="question-card" type="button" data-id="${textoSeguro(questao.id)}">
+        <strong>${textoSeguro(`Questão ${questao.numero} — ${questao.bancaNome || questao.banca} ${questao.ano}`)}</strong>
+        <span>Próxima revisão em ${textoSeguro(formatarData(questao.revisao.proximaRevisao))} · Revisão ${questao.revisao.etapa + 1} de ${REVISAO_INTERVALOS.length}</span>
+      </button>
+    `).join('') : '<p class="note">Nada agendado por enquanto.</p>';
+  }
+
+  function abrirQuestaoRevisao(id) {
+    const ordem = [...vencidas, ...proximas];
+    const posicao = ordem.findIndex((questao) => String(questao.id) === String(id));
+
+    if (posicao < 0) {
+      return;
+    }
+
+    const questao = ordem[posicao];
+    indiceAberto = String(id);
+    const botaoAnterior = document.querySelector('#questao-anterior');
+    const botaoProxima = document.querySelector('#proxima-questao');
+
+    document.querySelector('#posicao-questao').textContent =
+      `Questão ${posicao + 1} de ${ordem.length}`;
+
+    botaoAnterior.hidden = posicao === 0;
+    botaoAnterior.disabled = false;
+    botaoProxima.hidden = posicao === ordem.length - 1;
+    botaoProxima.disabled = false;
+    document.querySelector('#fim-questoes').hidden = !botaoProxima.hidden;
+
+    if (!painel.open) {
+      origemFoco = document.activeElement;
+      painel.showModal();
+      document.body.classList.add('question-open');
+    }
+
+    painel.scrollTop = 0;
+    preencherDialogQuestao(questao);
+  }
+
+  function finalizarQuestao() {
+    if (indiceAberto === null && origemFoco === null) {
+      return;
+    }
+
+    indiceAberto = null;
+    document.body.classList.remove('question-open');
+    origemFoco?.focus({ preventScroll: true });
+    origemFoco = null;
+    renderizar();
+  }
+
+  function fecharQuestao() {
+    if (painel.open) {
+      painel.close();
+      finalizarQuestao();
+    }
+  }
+
+  function mudarQuestao(direcao) {
+    const ordem = [...vencidas, ...proximas];
+    const posicao = ordem.findIndex((questao) => String(questao.id) === indiceAberto);
+    const novaPosicao = posicao + direcao;
+    const destino = ordem[novaPosicao];
+
+    if (posicao < 0 || !destino) {
+      return;
+    }
+
+    abrirQuestaoRevisao(destino.id);
+  }
+
+  painel.addEventListener('close', () => {
+    if (!painel.open && indiceAberto !== null) {
+      finalizarQuestao();
+    }
+  });
+
+  listaVencidas.addEventListener('click', (evento) => {
+    const botao = evento.target.closest('[data-id]');
+    if (botao) abrirQuestaoRevisao(botao.dataset.id);
+  });
+
+  listaProximas.addEventListener('click', (evento) => {
+    const botao = evento.target.closest('[data-id]');
+    if (botao) abrirQuestaoRevisao(botao.dataset.id);
+  });
+
+  document.querySelector('#questao-anterior').addEventListener('click', () => mudarQuestao(-1));
+  document.querySelector('#proxima-questao').addEventListener('click', () => mudarQuestao(1));
+  document.querySelector('#fechar-questao').addEventListener('click', fecharQuestao);
+
+  try {
+    const progresso = carregarProgressoRevisao();
+    const ids = Object.keys(progresso);
+
+    if (!ids.length) {
+      status.hidden = true;
+      renderizar();
+      return;
+    }
+
+    if (supabaseErro || !sbClient) {
+      throw supabaseErro || new Error('Supabase não inicializado.');
+    }
+
+    const questoes = await buscarQuestoesRevisao(ids);
+    const encontradas = new Set(questoes.map((questao) => questao.id));
+
+    // Remove do progresso os ids que não existem mais no banco.
+    const limpo = {};
+    ids.forEach((id) => {
+      if (encontradas.has(id)) limpo[id] = progresso[id];
+    });
+    if (Object.keys(limpo).length !== ids.length) salvarProgressoRevisao(limpo);
+
+    const agora = Date.now();
+    questoes.forEach((questao) => {
+      questao.revisao = progresso[questao.id];
+      if (new Date(questao.revisao.proximaRevisao).getTime() <= agora) vencidas.push(questao);
+      else proximas.push(questao);
+    });
+    vencidas.sort(ordenarPorProxima);
+    proximas.sort(ordenarPorProxima);
+
+    status.hidden = true;
+    renderizar();
+  } catch (erro) {
+    mostrarErro(status, erro);
+  }
+}
+
+function formatarData(iso) {
+  const data = new Date(iso);
+  return data.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function textoVencimento(progresso) {
+  const dias = Math.floor(
+    (Date.now() - new Date(progresso.proximaRevisao).getTime()) / (24 * 60 * 60 * 1000)
+  );
+  if (dias <= 0) return 'Vence hoje';
+  if (dias === 1) return 'Venceu há 1 dia';
+  return `Venceu há ${dias} dias`;
+}
+
+// Home: mostra "Você tem N revisões para hoje" quando há questões vencidas.
+function atualizarBannerRevisao(banner) {
+  const progresso = carregarProgressoRevisao();
+  const agora = Date.now();
+  const vencidas = Object.values(progresso).filter(
+    (p) => p.proximaRevisao && new Date(p.proximaRevisao).getTime() <= agora
+  ).length;
+  if (!vencidas) return;
+  const texto = banner.querySelector('#revisao-banner-texto');
+  if (texto) {
+    texto.textContent = vencidas === 1
+      ? 'Você tem 1 revisão para hoje.'
+      : `Você tem ${vencidas} revisões para hoje.`;
+  }
+  banner.hidden = false;
+}
+
+
+
 if (document.body.dataset.page === 'provas') {
   iniciarPaginaProvas();
 }
 
 if (document.body.dataset.page === 'questoes') {
   iniciarPaginaQuestoes();
+}
+
+if (document.body.dataset.page === 'revisao') {
+  iniciarPaginaRevisao();
+}
+
+// Home: banner de revisões do dia (só aparece quando há vencidas).
+const bannerRevisao = document.querySelector('#revisao-banner');
+if (bannerRevisao) {
+  atualizarBannerRevisao(bannerRevisao);
 }
