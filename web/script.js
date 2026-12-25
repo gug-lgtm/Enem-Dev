@@ -393,7 +393,7 @@ function textoSeguro(valor) {
 
 
 
-function imagemSegura(url) {
+function imagemSegura(url, comReservaTexto) {
   try {
     const endereco = new URL(url);
 
@@ -405,7 +405,14 @@ function imagemSegura(url) {
       return '';
     }
 
-    return `<img src="${textoSeguro(endereco.href)}" alt="Imagem da questão" loading="lazy">`;
+    // Com reserva de texto: se a imagem principal falhar, mostra o texto
+    // OCR que ficou oculto no dialog (reserva para não deixar a questão
+    // sem enunciado). Só usado na imagem principal da questão.
+    const reserva = comReservaTexto
+      ? ` onerror="this.closest('#enunciado').querySelector('.texto-ocr')?.removeAttribute('hidden');this.remove()"`
+      : '';
+
+    return `<img src="${textoSeguro(endereco.href)}" alt="Imagem da questão" loading="lazy"${reserva}>`;
   } catch {
     return '';
   }
@@ -438,26 +445,319 @@ function mostrarErro(elemento, erro) {
   elemento.textContent = `Não foi possível carregar os dados. ${erro.message}`;
 }
 
+// ============================================================
+// Textos das alternativas — extraídos do `texto` (OCR) da questão
+// ------------------------------------------------------------
+// O banco só guarda a LISTA DE LETRAS (`alternativas`: ["A".."E"]); o
+// texto de cada opção vive embutido no `texto` integral. Este parser
+// recorta o texto de cada opção para exibi-lo DENTRO do botão.
+// Regras (medidas em 2026-12-24 sobre 1.564 questões reais do banco —
+// ver exibicao-imagem-alternativas-log.md; ~89% das opções ganham texto):
+// - Marcadores no início da linha: (A) / A) / A. / A + texto (só
+//   maiúscula) / (a) / a). Linha com uma letra sozinha NÃO é marcador
+//   (fragmento de OCR); "(A)" sozinha na linha SIM é (texto na linha
+//   seguinte, estilo ENEM 2001). "[A]" (EsPCEx, matemática) NÃO é
+//   suportado de propósito: o texto OCR dessas opções é lixo.
+// - A sequência de marcadores tem que formar exatamente as letras de
+//   `alternativas`, em ordem, em posições CONSECUTIVAS na lista de
+//   marcadores. Isso descarta falsos positivos do tronco ("A partir
+//   da situação...") e sequências de outras questões no mesmo texto.
+// - Texto da opção = linhas do marcador até o próximo marcador, sem
+//   as linhas de uma letra só. Para no meio: bloco de lixo ("Note e
+//   adote:" intercalado, FUVEST) ou linha com maiúscula quando o texto
+//   já terminou com pontuação terminal (linha do bloco de notas).
+// - Última opção: continuações só em linhas com minúscula (>= 4 chars)
+//   ou itens em romanos ("II- ..."), enquanto o texto não termina com
+//   pontuação terminal. Se sobrar texto relevante depois e o texto não
+//   termina com pontuação terminal, recua (só-letra) — exceto quando o
+//   resto começa com um fragmento (< 4 chars) seguido de maiúscula
+//   (lixo de OCR, ex.: ENEM 1998 Q5 "(E) ...momentaneamente" + "é").
+// - Fallback POR OPÇÃO (nunca inventa nem corta no meio): sem janela
+//   de marcadores, texto vazio, > 600 chars, padrões de lixo ou
+//   parênteses/aspas desequilibrados -> botão só com a letra, como antes.
+//   Opções que SÃO figuras (ex.: ENEM 2008 Q37) caem no fallback e a
+//   figura aparece na imagem da questão.
+// Retorna { letra: texto | null } ou null (sem janela: tudo só-letra).
+// ============================================================
+
+const TERMINAL_PONTUACAO = new Set(['.', '!', '?', ':', ';']);
+const FECHADORES_PONTUACAO = new Set([')', ']', '}', '”', '"', "'", '’']);
+
+function ehMinuscula(caractere) {
+  return caractere.toLowerCase() !== caractere.toUpperCase()
+    && caractere === caractere.toLowerCase();
+}
+
+function ehMaiuscula(caractere) {
+  return caractere.toLowerCase() !== caractere.toUpperCase()
+    && caractere === caractere.toUpperCase();
+}
+
+function terminaComPontuacao(texto) {
+  let t = (texto || '').trim();
+
+  while (t && FECHADORES_PONTUACAO.has(t[t.length - 1])) {
+    t = t.slice(0, -1).trim();
+  }
+
+  return !!t && TERMINAL_PONTUACAO.has(t[t.length - 1]);
+}
+
+function parentesesEquilibrados(texto) {
+  const contar = (caractere) => texto.split(caractere).length - 1;
+  return contar('(') === contar(')')
+    && contar('“') === contar('”');
+}
+
+const RE_MARCADOR_PAREN = /^\(\s*([A-Za-z])\s*\)\s*(.*)$/;
+const RE_MARCADOR_PAREN_PONTO = /^([A-Za-z])[.)]\s+(.+)$/;
+const RE_MARCADOR_NU = /^([A-E])\s+(.+)$/;
+const RE_LETRA_SOLITARIA = /^\(?\s*[A-Ea-e]\s*\)?[.)]?\s*$/;
+const RE_ITEM_ROMANO = /^[IVX]{1,4}[-.)]\s+\S/;
+const RE_INICIO_LIXO = /^(note\s+e\s+adote|resposta\s+correta|gabarito|quest[aã]o\s*\d|fonte\s*:)/i;
+const RES_LIXO_TEXTO = [
+  /resposta\s+correta/i,
+  /note\s+e\s+adote/i,
+  /quest[aã]o\s*\d/i,
+  /\bgabarito\b/i,
+  /fonte\s*:/i
+];
+
+function detectarMarcadorAlternativa(linha) {
+  const s = linha.trim();
+
+  if (!s) {
+    return null;
+  }
+
+  let m = s.match(RE_MARCADOR_PAREN);
+
+  if (m && 'ABCDE'.includes(m[1].toUpperCase())) {
+    return { letra: m[1].toUpperCase(), resto: m[2].trim() };
+  }
+
+  m = s.match(RE_MARCADOR_PAREN_PONTO);
+
+  if (m && 'ABCDE'.includes(m[1].toUpperCase())) {
+    return { letra: m[1].toUpperCase(), resto: m[2].trim() };
+  }
+
+  m = s.match(RE_MARCADOR_NU);
+
+  if (m) {
+    return { letra: m[1].toUpperCase(), resto: m[2].trim() };
+  }
+
+  return null;
+}
+
+function ehLetraSolitaria(linha) {
+  return RE_LETRA_SOLITARIA.test(linha.trim());
+}
+
+function normalizarTextoOpcao(partes) {
+  return partes
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function textoOpcaoSuspeito(texto) {
+  if (!texto || texto.length > 600) {
+    return true;
+  }
+
+  if (!parentesesEquilibrados(texto)) {
+    return true;
+  }
+
+  return RES_LIXO_TEXTO.some((re) => re.test(texto));
+}
+
+function extrairTextosAlternativas(texto, letras) {
+  if (!texto || !letras || !letras.length) {
+    return null;
+  }
+
+  const esperado = letras.map((l) => l.toUpperCase());
+  const linhas = texto.split('\n');
+
+  const marcadores = [];
+
+  linhas.forEach((linha, i) => {
+    const det = detectarMarcadorAlternativa(linha);
+
+    if (det) {
+      marcadores.push({ linha: i, letra: det.letra, resto: det.resto });
+    }
+  });
+
+  let inicio = -1;
+
+  for (let j = 0; j + esperado.length <= marcadores.length; j++) {
+    const janela = marcadores.slice(j, j + esperado.length);
+
+    if (janela.map((m) => m.letra).join('') === esperado.join('')) {
+      inicio = j;
+      break;
+    }
+  }
+
+  if (inicio < 0) {
+    return null;
+  }
+
+  const janela = marcadores.slice(inicio, inicio + esperado.length);
+  const resultado = {};
+
+  janela.forEach((marcador, k) => {
+    const fim = k + 1 < janela.length ? janela[k + 1].linha : linhas.length;
+    const partes = [];
+
+    if (marcador.resto) {
+      partes.push(marcador.resto);
+    }
+
+    if (k + 1 < janela.length) {
+      for (let li = marcador.linha + 1; li < fim; li++) {
+        const linha = linhas[li];
+
+        if (ehLetraSolitaria(linha)) {
+          continue;
+        }
+
+        const s = linha.trim();
+
+        if (!s) {
+          continue;
+        }
+
+        if (RE_INICIO_LIXO.test(s)) {
+          break;
+        }
+
+        const atual = normalizarTextoOpcao(partes);
+
+        if (ehMaiuscula(s[0]) && terminaComPontuacao(atual)) {
+          break;
+        }
+
+        partes.push(linha);
+      }
+
+      const txt = normalizarTextoOpcao(partes);
+      resultado[marcador.letra] = textoOpcaoSuspeito(txt) ? null : txt;
+      return;
+    }
+
+    // Última opção: continuações restritas (minúscula, item romano).
+    let consumidas = 0;
+    let parouEmLixo = false;
+
+    for (let li = marcador.linha + 1; li < fim; li++) {
+      const linha = linhas[li];
+
+      if (ehLetraSolitaria(linha)) {
+        consumidas++;
+        continue;
+      }
+
+      const s = linha.trim();
+
+      if (!s) {
+        consumidas++;
+        continue;
+      }
+
+      if (RE_INICIO_LIXO.test(s)) {
+        parouEmLixo = true;
+        break;
+      }
+
+      const atual = normalizarTextoOpcao(partes);
+
+      if (RE_ITEM_ROMANO.test(s)) {
+        partes.push(linha);
+        consumidas++;
+      } else if (ehMinuscula(s[0]) && s.length >= 4 && !terminaComPontuacao(atual)) {
+        partes.push(linha);
+        consumidas++;
+      } else {
+        break;
+      }
+    }
+
+    const txt = normalizarTextoOpcao(partes);
+
+    if (textoOpcaoSuspeito(txt)) {
+      resultado[marcador.letra] = null;
+      return;
+    }
+
+    let restoLinhas = [];
+
+    for (let li = marcador.linha + 1 + consumidas; li < fim; li++) {
+      const linha = linhas[li];
+
+      if (linha.trim() && !ehLetraSolitaria(linha) && !RE_INICIO_LIXO.test(linha.trim())) {
+        restoLinhas.push(linha);
+      }
+    }
+
+    if (parouEmLixo) {
+      restoLinhas = [];
+    }
+
+    if (restoLinhas.length && !terminaComPontuacao(txt)) {
+      const primeira = restoLinhas[0].trim();
+      const segundaOk = restoLinhas.length === 1
+        || (restoLinhas[1].trim() && ehMaiuscula(restoLinhas[1].trim()[0]));
+
+      if (!(primeira.length < 4 && segundaOk)) {
+        resultado[marcador.letra] = null;
+        return;
+      }
+    }
+
+    resultado[marcador.letra] = txt;
+  });
+
+  return resultado;
+}
+
 // Preenche o dialog de questão (título, enunciado, imagem e alternativas)
 // e configura a conferência da resposta. Função compartilhada pela página
 // de Questões e pela página de Revisão — o dialog tem a mesma marcação
 // nas duas. Toda resposta conferida (gabarito oficial) é registrada no
 // progresso da revisão espaçada (localStorage); sem gabarito oficial não
 // há como conferir e nada é registrado.
+//
+// Exibição (mudança de 2026-12-24, a pedido do Gustavo):
+// - COM imagem: a imagem É a questão — o texto extraído por OCR não é
+//   exibido (fica no DOM, oculto, só como reserva caso a imagem falhe
+//   ao carregar; o aviso de baixa confiança some junto com o texto).
+// - SEM imagem: o texto integral continua exibido como antes.
+// - Os botões mostram letra + texto da opção (extraído do `texto`);
+//   quando o texto não foi extraído com segurança, só a letra, como antes.
 function preencherDialogQuestao(questao) {
   document.querySelector('#titulo-questao').textContent =
     `Questão ${questao.numero} — ${questao.bancaNome || questao.banca} ${questao.ano}`;
 
-  // O texto integral já traz as alternativas embutidas; a imagem é a
-  // referência, e só existe depois da Fase 2.
-  const imagem = questao.image_url ? imagemSegura(questao.image_url) : '';
-  const avisoConfianca = (!questao.textoConfiavel && !questao.image_url)
+  const temImagem = !!questao.image_url;
+  const imagem = temImagem
+    ? imagemSegura(questao.image_url, true)
+    : '';
+  const avisoConfianca = (!questao.textoConfiavel && !temImagem)
     ? `<p class="note">Texto extraído com confiança de ${questao.confiancaTexto}% — a imagem original desta questão ainda não foi importada.</p>`
     : '';
 
-  document.querySelector('#enunciado').innerHTML = `
-    <div>${formatarTexto(questao.texto)}</div>
+  document.querySelector('#enunciado').innerHTML = temImagem ? `
+    <div class="texto-ocr" hidden>${formatarTexto(questao.texto)}</div>
     ${imagem}
+  ` : `
+    <div>${formatarTexto(questao.texto)}</div>
     ${avisoConfianca}
   `;
 
@@ -466,9 +766,11 @@ function preencherDialogQuestao(questao) {
   resposta.hidden = true;
 
   if (questao.formato === 'multipla_escolha' && questao.alternativas.length) {
+    const textos = extrairTextosAlternativas(questao.texto, questao.alternativas) || {};
+
     alternativas.innerHTML = questao.alternativas.map((letra) => `
       <button class="alternative" type="button" data-letra="${textoSeguro(letra)}">
-        <strong>${textoSeguro(letra)}</strong>
+        <strong>${textoSeguro(letra)}</strong>${textos[letra] ? `<span>${textoSeguro(textos[letra])}</span>` : ''}
       </button>
     `).join('');
 

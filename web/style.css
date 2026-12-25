@@ -473,6 +473,11 @@ body.question-open {
   color: var(--green);
 }
 
+.alternative span {
+  flex: 1;
+  min-width: 0;
+}
+
 .alternative.correct {
   border-color: #41905d;
   background: #ebf7ee;
