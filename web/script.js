@@ -184,7 +184,17 @@ const NOMES_MATERIAS = {
   fisica: 'Física',
   quimica: 'Química',
   biologia: 'Biologia',
-  matematica: 'Matemática'
+  matematica: 'Matemática',
+  // Valores reais de `materias` no banco, contados em 2026-12-25
+  // (ver filtro-assunto-log.md) — sem eles, o subtítulo da questão
+  // exibiria o código cru em vez do nome em português.
+  literatura: 'Literatura',
+  filosofia: 'Filosofia',
+  sociologia: 'Sociologia',
+  frances: 'Francês',
+  artes: 'Artes',
+  educacao_fisica: 'Educação Física',
+  alemao: 'Alemão'
 };
 
 // Monta a URL pública da imagem a partir do image_path.
@@ -919,6 +929,7 @@ async function iniciarPaginaQuestoes() {
   const bancaSelect = document.querySelector('#banca');
   const anoSelect = document.querySelector('#ano');
   const areaSelect = document.querySelector('#area');
+  const assuntoSelect = document.querySelector('#assunto');
   const idiomaSelect = document.querySelector('#idioma');
   const nivelSelect = document.querySelector('#nivel');
   const status = document.querySelector('#questoes-status');
@@ -1001,6 +1012,7 @@ async function iniciarPaginaQuestoes() {
     const ano = anoSelect.value;
     const idioma = idiomaSelect.value;
     const area = areaSelect.value;
+    const assunto = assuntoSelect.value;
     const nivel = nivelSelect.value;
 
     pagina = 0;
@@ -1008,6 +1020,7 @@ async function iniciarPaginaQuestoes() {
     carregando = true;
     bancaSelect.disabled = true;
     anoSelect.disabled = true;
+    assuntoSelect.disabled = true;
     idiomaSelect.disabled = true;
     nivelSelect.disabled = true;
     lista.innerHTML = '';
@@ -1024,7 +1037,11 @@ async function iniciarPaginaQuestoes() {
       // A lista vem em páginas. Carregamos todas para paginar no navegador.
       // Sem o limite de 1 req/s do enem.dev, não há espera entre páginas.
       while (continuar) {
-        const rota = `/exams/${ano}/questions?limit=50&offset=${offset}&banca=${banca}&area=${area}&idioma=${idioma}&nivel=${nivel}`;
+        // Assunto (matéria): filtra por `materias` conter o valor, e
+        // combina com os demais filtros (banca, ano, área, idioma,
+        // nível) — a camada Supabase já suporta o parâmetro `materias`
+        // (`.contains('materias', [valor])`). Vazio = todos os assuntos.
+        const rota = `/exams/${ano}/questions?limit=50&offset=${offset}&banca=${banca}&area=${area}&idioma=${idioma}&nivel=${nivel}${assunto ? `&materias=${encodeURIComponent(assunto)}` : ''}`;
         const dados = await buscarNaApi(rota);
 
         if (meuCarregamento !== carregamentoAtual) {
@@ -1043,6 +1060,7 @@ async function iniciarPaginaQuestoes() {
       carregando = false;
       bancaSelect.disabled = false;
       anoSelect.disabled = false;
+      assuntoSelect.disabled = false;
       idiomaSelect.disabled = false;
       nivelSelect.disabled = false;
       status.hidden = true;
@@ -1052,6 +1070,7 @@ async function iniciarPaginaQuestoes() {
         carregando = false;
         bancaSelect.disabled = false;
         anoSelect.disabled = false;
+        assuntoSelect.disabled = false;
         idiomaSelect.disabled = false;
         nivelSelect.disabled = false;
         mostrarErro(status, erro);
@@ -1162,6 +1181,7 @@ async function iniciarPaginaQuestoes() {
   });
 
   anoSelect.addEventListener('change', carregarQuestoes);
+  assuntoSelect.addEventListener('change', carregarQuestoes);
   idiomaSelect.addEventListener('change', carregarQuestoes);
 
   bancaSelect.addEventListener('change', () => {
